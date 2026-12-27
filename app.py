@@ -1,4 +1,6 @@
-from flask import Flask, render_template_string, request, redirect
+from unittest import result
+
+from flask import Flask, render_template_string, request, redirect, session
 from agent_shield import check_action, detect_prompt_injection
 from database import save_action, get_history, update_approval
 from website_scanner import scan_website
@@ -7,6 +9,29 @@ import os
 load_dotenv()
 
 app = Flask(__name__)
+
+app.secret_key = os.getenv("FLASK_SECRET_KEY") or os.urandom(24)
+
+def apply_website_security(action_result):
+    mode = session.get("website_security_mode", "ALLOW")
+
+    if mode == "BLOCKED" and action_result["risk"] in ("MEDIUM", "HIGH"):
+        return {
+            "risk_score": 100,
+            "risk": "HIGH",
+            "decision": "BLOCKED",
+            "reason": "Blocked because the last scanned website was classified as malicious.",
+        }
+
+    if mode == "REVIEW" and action_result["risk"] == "HIGH":
+        return {
+            "risk_score": 90,
+            "risk": "HIGH",
+            "decision": "BLOCKED",
+            "reason": "A risky action is blocked after a suspicious website review.",
+        }
+
+    return action_result
 
 HTML = """
 <!DOCTYPE html>
@@ -505,23 +530,51 @@ HTML = """
 
     </main>
 <div class="history-section">
-    <h2>Scan a Website</h2>
-    <form method="POST" action="/scan" style="display:flex; gap:10px; flex-wrap:wrap;">
-        <input type="text" name="url" placeholder="https://example.com" required
-               style="flex:1; min-width:240px; padding:12px; border-radius:8px; border:none;">
-        <button type="submit"
-                style="padding:12px 20px; background:#38bdf8; border:none; border-radius:8px; cursor:pointer;">
-            Scan Website
-        </button>
-    </form>
-        <form method="POST" action="/scan-text" style="margin-top:16px;">
-        <textarea name="text" rows="4" placeholder="Or paste webpage text to scan..." required
-                  style="width:100%; padding:12px; border-radius:8px; border:none;"></textarea>
-        <button type="submit"
-                style="margin-top:10px; padding:12px 20px; background:#38bdf8; border:none; border-radius:8px; cursor:pointer;">
-            Scan Text
-        </button>
-    </form>
+    <h2>Recent Activity</h2>
+
+    {% if history %}
+    <div class="history-table-wrapper">
+        <table class="history-table">
+            <thead>
+                <tr>
+                    <th>Action</th>
+                    <th>Score</th>
+                    <th>Risk</th>
+                    <th>Decision</th>
+                    <th>Approval</th>
+                    <th>Time</th>
+                    <th>Review</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in history %}
+                <tr>
+                    <td>{{ item[1] }}</td>
+                    <td>{{ item[2] }}</td>
+                    <td>{{ item[3] }}</td>
+                    <td>{{ item[4] }}</td>
+                    <td>{{ item[5] }}</td>
+                    <td>{{ item[6] }}</td>
+                    <td>
+                        {% if item[4] == "APPROVAL REQUIRED" and item[5] == "PENDING" %}
+                        <form method="POST" action="/approval/{{ item[0] }}/APPROVED">
+                            <button type="submit">Approve</button>
+                        </form>
+                        <form method="POST" action="/approval/{{ item[0] }}/REJECTED">
+                            <button type="submit">Reject</button>
+                        </form>
+                        {% else %}
+                        —
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p>No activity yet. Analyze an action to see history.</p>
+    {% endif %}
 </div>
 
 <div class="history-section">
@@ -573,23 +626,28 @@ def dashboard():
         action = request.form.get("action", "").strip()
 
         if action:
-           result = check_action(action)
-           save_action(action, result)
+            result = apply_website_security(check_action(action))
+        save_action(action, result)
 
     history = get_history()
+    scan_status = session.get("website_security_mode", "ALLOW")
 
     return render_template_string(
     HTML,
     result=result,
     action=action,
-    history=history
+    history=history,
+    scan_status=scan_status,
 )
+
 @app.route("/approval/<int:action_id>/<status>", methods=["POST"])
 def handle_approval(action_id, status):
-    if status not in ["APPROVED", "REJECTED"]:
+    if status not in ("APPROVED", "REJECTED"):
         return "Invalid approval status", 400
 
-    update_approval(action_id, status)
+    if not update_approval(action_id, status):
+        return "No pending approval found for this action.", 409
+
     return redirect("/")
 
 SCAN_HTML = """
@@ -658,6 +716,15 @@ def scan():
     if "error" in result:
         return render_template_string(SCAN_HTML, error=f"Fetch error: {result['error']}", scan=None)
 
+    security_decision = result["security"]["decision"]
+
+    if security_decision == "BLOCKED":
+        session["website_security_mode"] = "BLOCKED"
+    elif security_decision == "REVIEW REQUIRED":
+        session["website_security_mode"] = "REVIEW"
+    else:
+        session["website_security_mode"] = "ALLOW"
+
     return render_template_string(SCAN_HTML, error=None, scan=result)
 
 @app.route("/scan-text", methods=["POST"])
@@ -672,6 +739,15 @@ def scan_text():
         "title": "Pasted content",
         "security": detect_prompt_injection(text),
     }
+    security_decision = scan["security"]["decision"]
+
+    if security_decision == "BLOCKED":
+        session["website_security_mode"] = "BLOCKED"
+    elif security_decision == "REVIEW REQUIRED":
+        session["website_security_mode"] = "REVIEW"
+    else:
+        session["website_security_mode"] = "ALLOW"
+    
     return render_template_string(SCAN_HTML, error=None, scan=scan)
 
 if __name__ == "__main__":

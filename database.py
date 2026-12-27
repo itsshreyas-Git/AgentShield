@@ -70,10 +70,14 @@ def update_approval(action_id, status):
         UPDATE action_history
         SET approval_status = ?
         WHERE id = ?
+          AND decision = 'APPROVAL REQUIRED'
+          AND approval_status = 'PENDING'
     """, (status, action_id))
 
+    updated = cursor.rowcount > 0
     conn.commit()
     conn.close()
+    return updated
 
 
 def migrate_database():
