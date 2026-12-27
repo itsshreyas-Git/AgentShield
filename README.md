@@ -29,6 +29,7 @@ It combines TinyFish webpage fetching, a rule-based detector, a Flask dashboard,
 
    ```powershell
    python -m venv .venv
-   .\.venv\Scripts\Activate.ps1
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 
    
