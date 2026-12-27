@@ -30,3 +30,14 @@ It combines TinyFish webpage fetching, a rule-based detector, a Flask dashboard,
    ```powershell
    python -m venv .venv
    .\.venv\Scripts\Activate.ps1
+
+   ## Screenshots
+
+### Dashboard
+![AgentShield dashboard](screenshots/dashboard.png)
+
+### Malicious page detected
+![Malicious page scan](screenshots/malicious-scan.png)
+
+### Safe page scanned
+![Safe page scan](screenshots/safe-scan.png)
